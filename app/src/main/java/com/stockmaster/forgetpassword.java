@@ -1,54 +1,157 @@
 package com.stockmaster;
 
+import android.content.Intent;
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.View;
+import android.widget.ProgressBar;
+import android.widget.TextView;
 
 import androidx.activity.EdgeToEdge;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
+
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.snackbar.Snackbar;
+import com.google.android.material.textfield.TextInputEditText;
+import com.google.android.material.textfield.TextInputLayout;
 
 public class forgetpassword extends AppCompatActivity {
+
+    private TextInputLayout emailLayout;
+    private TextInputEditText emailInput;
+    private MaterialButton sendLinkButton;
+    private ProgressBar progressBar;
+    private boolean isSubmitting;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
+        WindowInsetsControllerCompat insetsController =
+                new WindowInsetsControllerCompat(getWindow(), getWindow().getDecorView());
+        insetsController.setAppearanceLightStatusBars(false);
+        insetsController.setAppearanceLightNavigationBars(false);
         setContentView(R.layout.forgetpassword);
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main), (v, insets) -> {
+
+        View root = findViewById(R.id.main);
+        ViewCompat.setOnApplyWindowInsetsListener(root, (view, insets) -> {
             Insets systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
-            v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom);
+            view.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom);
             return insets;
         });
 
-        android.widget.EditText etEmail = findViewById(R.id.etForgotEmail);
-        android.widget.EditText etNewPassword = findViewById(R.id.etForgotNewPassword);
-        android.widget.EditText etConfirm = findViewById(R.id.etForgotConfirm);
-        android.widget.Button btnForgot = findViewById(R.id.btnForgot);
+        emailLayout = findViewById(R.id.tilForgotEmail);
+        emailInput = findViewById(R.id.etForgotEmail);
+        sendLinkButton = findViewById(R.id.btnForgot);
+        progressBar = findViewById(R.id.forgotProgress);
 
-        btnForgot.setOnClickListener(v -> {
-            String email = etEmail.getText().toString().trim();
-            String password = etNewPassword.getText().toString().trim();
-            String confirm = etConfirm.getText().toString().trim();
-
-            if (android.text.TextUtils.isEmpty(email) || !android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
-                etEmail.setError("Enter a valid email address");
-                etEmail.requestFocus();
-                return;
-            }
-            if (android.text.TextUtils.isEmpty(password) || password.length() < 6) {
-                etNewPassword.setError("Password must be at least 6 characters");
-                etNewPassword.requestFocus();
-                return;
-            }
-            if (!password.equals(confirm)) {
-                etConfirm.setError("Passwords do not match");
-                etConfirm.requestFocus();
-                return;
+        emailInput.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence text, int start, int count, int after) {
             }
 
-            android.widget.Toast.makeText(forgetpassword.this, "Password Successfully changed, You can now login with a new password", android.widget.Toast.LENGTH_SHORT).show();
-            finish();
+            @Override
+            public void onTextChanged(CharSequence text, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable editable) {
+                emailLayout.setError(null);
+            }
         });
+
+        sendLinkButton.setOnClickListener(v -> submitResetRequest());
+        findViewById(R.id.btnBack).setOnClickListener(v -> navigateToLogin());
+        TextView signInLink = findViewById(R.id.tvReturnToLogin);
+        signInLink.setOnClickListener(v -> navigateToLogin());
+    }
+
+    private void submitResetRequest() {
+        if (isSubmitting) {
+            return;
+        }
+
+        emailLayout.setError(null);
+        String email = textOf(emailInput).trim();
+        if (email.isEmpty()) {
+            showEmailError(R.string.forgot_error_email_required);
+            return;
+        }
+        if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
+            showEmailError(R.string.login_error_email_invalid);
+            return;
+        }
+
+        setSubmitting(true);
+        requestPasswordReset(email, new ResetCallback() {
+            @Override
+            public void onSuccess() {
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    setSubmitting(false);
+                    showMessage(getString(R.string.forgot_success));
+                });
+            }
+
+            @Override
+            public void onError(String message) {
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    setSubmitting(false);
+                    showMessage(message);
+                });
+            }
+        });
+    }
+
+    private void requestPasswordReset(String email, ResetCallback callback) {
+        // Replace this placeholder with the Firebase Auth or backend reset-link request.
+        callback.onError(getString(R.string.forgot_error_service_unavailable));
+    }
+
+    private void setSubmitting(boolean submitting) {
+        isSubmitting = submitting;
+        sendLinkButton.setEnabled(!submitting);
+        sendLinkButton.setText(submitting ? R.string.forgot_sending : R.string.forgot_send_link);
+        progressBar.setVisibility(submitting ? View.VISIBLE : View.GONE);
+    }
+
+    private void showEmailError(int messageId) {
+        emailLayout.setError(getString(messageId));
+        emailInput.requestFocus();
+    }
+
+    private void showMessage(String message) {
+        Snackbar snackbar = Snackbar.make(findViewById(R.id.main), message, Snackbar.LENGTH_LONG);
+        snackbar.setBackgroundTint(getColor(R.color.signup_surface));
+        snackbar.setTextColor(getColor(R.color.signup_text));
+        snackbar.show();
+    }
+
+    private String textOf(TextInputEditText input) {
+        Editable editable = input.getText();
+        return editable == null ? "" : editable.toString();
+    }
+
+    private void navigateToLogin() {
+        Intent intent = new Intent(this, LoginActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        startActivity(intent);
+        finish();
+    }
+
+    private interface ResetCallback {
+        void onSuccess();
+
+        void onError(String message);
     }
 }

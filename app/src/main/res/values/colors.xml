@@ -16,4 +16,10 @@
     <color name="signup_badge_stroke">#253241</color>
     <color name="signup_button_text">#0B1219</color>
     <color name="signup_button_ripple">#330B1219</color>
+    <color name="signup_glow_primary">#142E27</color>
+    <color name="signup_glow_secondary">#10241F</color>
+    <color name="stock_positive_background">#1A342D</color>
+    <color name="stock_negative_background">#3A252B</color>
+    <color name="market_open_background">#153027</color>
+    <color name="market_closed_background">#18232D</color>
 </resources>
