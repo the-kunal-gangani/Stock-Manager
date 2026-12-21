@@ -7,6 +7,22 @@
 
     <style name="Theme.StockMaster" parent="Base.Theme.StockMaster" />
 
+    <style name="Theme.StockMaster.Signup" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/signup_accent</item>
+        <item name="colorOnPrimary">@color/signup_button_text</item>
+        <item name="colorPrimaryContainer">@color/signup_accent_pressed</item>
+        <item name="colorOnPrimaryContainer">@color/signup_button_text</item>
+        <item name="colorSecondary">@color/signup_accent</item>
+        <item name="colorOnSecondary">@color/signup_button_text</item>
+        <item name="colorSurface">@color/signup_surface</item>
+        <item name="colorOnSurface">@color/signup_text</item>
+        <item name="colorSurfaceVariant">@color/signup_field_background</item>
+        <item name="colorOnSurfaceVariant">@color/signup_muted</item>
+        <item name="colorError">@color/signup_error</item>
+        <item name="android:colorAccent">@color/signup_accent</item>
+        <item name="android:windowBackground">@color/signup_background</item>
+    </style>
+
     <style name="Theme.App.Starting" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">#0D1117</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo</item>
