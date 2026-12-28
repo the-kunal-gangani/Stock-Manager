@@ -9,6 +9,8 @@ import '../core/widgets/market_art.dart' show Sparkline;
 import '../models/stock.dart';
 import '../repositories/stock_repository.dart';
 import '../services/auth_service.dart';
+import '../services/watchlist_service.dart';
+import 'stock_detail_screen.dart';
 import 'splash_screen.dart';
 
 BoxDecoration _raised({Color? border, double depth = 5}) => BoxDecoration(
@@ -29,9 +31,11 @@ class HomeScreen extends StatefulWidget {
   const HomeScreen({
     super.key,
     this.stockRepository = const MockStockRepository(),
+    this.watchlistService = const WatchlistService(),
   });
 
   final StockRepository stockRepository;
+  final WatchlistService watchlistService;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -42,6 +46,10 @@ class _HomeScreenState extends State<HomeScreen> {
   int _selectedTab = 0;
   String _query = '';
   late final Timer _marketClock;
+  Stream<Set<String>>? _watchlistStream;
+
+  Stream<Set<String>> get _watchSymbols =>
+      _watchlistStream ??= widget.watchlistService.watchSymbols();
 
   static const _tabs = [
     ('Markets', Icons.show_chart_rounded),
@@ -107,6 +115,8 @@ class _HomeScreenState extends State<HomeScreen> {
         body: SafeArea(
           child: _selectedTab == 0 || _selectedTab == 3
               ? _buildMarkets()
+              : _selectedTab == 1
+              ? _buildWatchlist()
               : _buildTabPlaceholder(),
         ),
         bottomNavigationBar: BottomNavigationBar(
@@ -287,12 +297,103 @@ class _HomeScreenState extends State<HomeScreen> {
                 (context, index) => _StockCard(
                   stock: stocks[index],
                   formattedPrice: currency.format(stocks[index].price),
+                  watchlistService: widget.watchlistService,
                 ),
                 childCount: stocks.length,
               ),
             ),
           ),
       ],
+    );
+  }
+
+  Widget _buildWatchlist() {
+    return StreamBuilder<Set<String>>(
+      stream: _watchSymbols,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(
+                'Unable to load watchlist: ${snapshot.error}',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: SplashColors.down),
+              ),
+            ),
+          );
+        }
+        if (!snapshot.hasData) {
+          return const Center(
+            child: CircularProgressIndicator(color: SplashColors.accent),
+          );
+        }
+
+        final savedSymbols = snapshot.data!;
+        final stocks = widget.stockRepository
+            .getStocks()
+            .where((stock) => savedSymbols.contains(stock.symbol))
+            .toList(growable: false);
+        if (stocks.isEmpty) {
+          return const Center(
+            child: Padding(
+              padding: EdgeInsets.all(28),
+              child: Text(
+                'No stocks in your watchlist yet — tap the bookmark icon on any stock to save it',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: Colors.white60,
+                  fontSize: 14,
+                  height: 1.5,
+                ),
+              ),
+            ),
+          );
+        }
+
+        final currency = NumberFormat.currency(
+          locale: 'en_IN',
+          symbol: '₹',
+          decimalDigits: 2,
+        );
+        return CustomScrollView(
+          slivers: [
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+              sliver: SliverToBoxAdapter(
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Watchlist',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 21,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                    Text('${stocks.length} saved', style: _muted),
+                  ],
+                ),
+              ),
+            ),
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+              sliver: SliverList(
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) => _StockCard(
+                    stock: stocks[index],
+                    formattedPrice: currency.format(stocks[index].price),
+                    watchlistService: widget.watchlistService,
+                  ),
+                  childCount: stocks.length,
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -385,73 +486,93 @@ class _IndexCard extends StatelessWidget {
 }
 
 class _StockCard extends StatelessWidget {
-  const _StockCard({required this.stock, required this.formattedPrice});
+  const _StockCard({
+    required this.stock,
+    required this.formattedPrice,
+    required this.watchlistService,
+  });
 
   final Stock stock;
   final String formattedPrice;
+  final WatchlistService watchlistService;
 
   @override
   Widget build(BuildContext context) {
     final color = stock.isPositive ? SplashColors.up : SplashColors.down;
     final sign = stock.change >= 0 ? '+' : '';
     final percentSign = stock.changePercent >= 0 ? '+' : '';
-    return Container(
-      margin: const EdgeInsets.only(top: 8, bottom: 5),
-      padding: const EdgeInsets.all(14),
-      decoration: _raised(),
-      child: Row(
-        children: [
-          Expanded(
-            flex: 5,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    return Padding(
+      padding: const EdgeInsets.only(top: 8, bottom: 5),
+      child: Ink(
+        decoration: _raised(),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => StockDetailScreen(
+                stock: stock,
+                watchlistService: watchlistService,
+              ),
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Row(
               children: [
-                Text(
-                  stock.symbol,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w800,
+                Expanded(
+                  flex: 5,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        stock.symbol,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        stock.company,
+                        overflow: TextOverflow.ellipsis,
+                        style: _muted,
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  stock.company,
-                  overflow: TextOverflow.ellipsis,
-                  style: _muted,
+                const SizedBox(width: 8),
+                Sparkline(values: stock.sparkline, color: color),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 4,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        formattedPrice,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '$sign${stock.change.toStringAsFixed(2)}  '
+                        '($percentSign${stock.changePercent.toStringAsFixed(2)}%)',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: color, fontSize: 10),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
           ),
-          const SizedBox(width: 8),
-          Sparkline(values: stock.sparkline, color: color),
-          const SizedBox(width: 8),
-          Expanded(
-            flex: 4,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  formattedPrice,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '$sign${stock.change.toStringAsFixed(2)}  '
-                  '($percentSign${stock.changePercent.toStringAsFixed(2)}%)',
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: color, fontSize: 10),
-                ),
-              ],
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
