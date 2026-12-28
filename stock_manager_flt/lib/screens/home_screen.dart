@@ -1,10 +1,29 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
-import '../core/theme/app_theme.dart';
-import '../core/widgets/market_art.dart';
+import '../core/widgets/auth_widgets.dart' show showAuthError;
+import '../core/widgets/market_art.dart' show Sparkline;
 import '../models/stock.dart';
 import '../repositories/stock_repository.dart';
+import '../services/auth_service.dart';
+import 'splash_screen.dart';
+
+BoxDecoration _raised({Color? border, double depth = 5}) => BoxDecoration(
+  color: SplashColors.glow,
+  border: Border.all(color: border ?? Colors.white10),
+  borderRadius: BorderRadius.circular(18),
+  boxShadow: [
+    BoxShadow(
+      color: Color.lerp(SplashColors.glow, Colors.black, 0.55)!,
+      offset: Offset(0, depth),
+    ),
+  ],
+);
+
+const _muted = TextStyle(color: Colors.white60, fontSize: 12);
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
@@ -22,6 +41,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final _searchController = TextEditingController();
   int _selectedTab = 0;
   String _query = '';
+  late final Timer _marketClock;
 
   static const _tabs = [
     ('Markets', Icons.show_chart_rounded),
@@ -32,9 +52,26 @@ class _HomeScreenState extends State<HomeScreen> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    _marketClock = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
   void dispose() {
+    _marketClock.cancel();
     _searchController.dispose();
     super.dispose();
+  }
+
+  Future<void> _signOut() async {
+    try {
+      await const AuthService().signOut();
+    } catch (error) {
+      if (mounted) showAuthError(context, error);
+    }
   }
 
   DateTime get _indiaTime =>
@@ -63,28 +100,36 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: SafeArea(
-        child: _selectedTab == 0 || _selectedTab == 3
-            ? _buildMarkets()
-            : _buildTabPlaceholder(),
-      ),
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: _selectedTab,
-        onTap: (index) {
-          setState(() {
-            _selectedTab = index;
-            if (index == 3) {
-              _searchController.selection = TextSelection.collapsed(
-                offset: _searchController.text.length,
-              );
-            }
-          });
-        },
-        items: [
-          for (final (label, icon) in _tabs)
-            BottomNavigationBarItem(icon: Icon(icon), label: label),
-        ],
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Scaffold(
+        backgroundColor: SplashColors.base,
+        body: SafeArea(
+          child: _selectedTab == 0 || _selectedTab == 3
+              ? _buildMarkets()
+              : _buildTabPlaceholder(),
+        ),
+        bottomNavigationBar: BottomNavigationBar(
+          type: BottomNavigationBarType.fixed,
+          backgroundColor: SplashColors.glow,
+          selectedItemColor: SplashColors.accent,
+          unselectedItemColor: Colors.white54,
+          currentIndex: _selectedTab,
+          onTap: (index) {
+            setState(() {
+              _selectedTab = index;
+              if (index == 3) {
+                _searchController.selection = TextSelection.collapsed(
+                  offset: _searchController.text.length,
+                );
+              }
+            });
+          },
+          items: [
+            for (final (label, icon) in _tabs)
+              BottomNavigationBarItem(icon: Icon(icon), label: label),
+          ],
+        ),
       ),
     );
   }
@@ -96,7 +141,9 @@ class _HomeScreenState extends State<HomeScreen> {
       decimalDigits: 2,
     );
     final time = DateFormat('h:mm a').format(_indiaTime);
-    final visibleStocks = _filteredStocks;
+    final stocks = _filteredStocks;
+    final open = _isMarketOpen;
+    final status = open ? SplashColors.up : Colors.white60;
 
     return CustomScrollView(
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -113,51 +160,46 @@ class _HomeScreenState extends State<HomeScreen> {
                       child: Text(
                         'Stock Master',
                         style: TextStyle(
-                          color: AppColors.text,
-                          fontSize: 23,
-                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                          fontSize: 25,
+                          fontWeight: FontWeight.w900,
                         ),
                       ),
                     ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 7,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.surface,
-                        border: Border.all(color: AppColors.border),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: const Row(
-                        children: [
-                          Text('🇮🇳', style: TextStyle(fontSize: 13)),
-                          SizedBox(width: 5),
-                          Text(
-                            'India',
-                            style: TextStyle(
-                              color: AppColors.text,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
+                    const Text('🇮🇳 India', style: _muted),
                     IconButton(
                       onPressed: () {},
                       tooltip: 'Notifications',
-                      icon: const Icon(
-                        Icons.notifications_none_rounded,
-                        color: AppColors.muted,
-                      ),
+                      color: SplashColors.accent,
+                      icon: const Icon(Icons.notifications_none_rounded),
+                    ),
+                    IconButton(
+                      onPressed: _signOut,
+                      tooltip: 'Sign out',
+                      color: Colors.white60,
+                      icon: const Icon(Icons.logout_rounded),
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
-                _MarketStatusPill(isOpen: _isMarketOpen, time: time),
-                const SizedBox(height: 20),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Icon(Icons.circle, size: 9, color: status),
+                    const SizedBox(width: 8),
+                    Text(
+                      open ? 'Market Open' : 'Market Closed',
+                      style: TextStyle(
+                        color: status,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const Spacer(),
+                    Text('$time IST', style: _muted),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                const Text('Mon–Fri, 9:15 AM–3:30 PM IST', style: _muted),
+                const SizedBox(height: 22),
                 Row(
                   children: [
                     Expanded(
@@ -165,52 +207,55 @@ class _HomeScreenState extends State<HomeScreen> {
                         title: 'NIFTY 50',
                         value: currency.format(22493.55),
                         change: '+0.68%',
-                        isPositive: true,
+                        angle: 0.16,
                       ),
                     ),
-                    const SizedBox(width: 12),
+                    const SizedBox(width: 14),
                     Expanded(
                       child: _IndexCard(
                         title: 'SENSEX',
                         value: currency.format(74005.94),
                         change: '+0.54%',
-                        isPositive: true,
+                        angle: -0.16,
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 25),
+                const SizedBox(height: 30),
                 Row(
                   children: [
                     const Expanded(
                       child: Text(
                         'Market Movers',
                         style: TextStyle(
-                          color: AppColors.text,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                          fontSize: 19,
+                          fontWeight: FontWeight.w800,
                         ),
                       ),
                     ),
-                    Text(
-                      '${visibleStocks.length} stocks',
-                      style: const TextStyle(
-                        color: AppColors.muted,
-                        fontSize: 12,
-                      ),
-                    ),
+                    Text('${stocks.length} stocks', style: _muted),
                   ],
                 ),
                 const SizedBox(height: 13),
                 TextField(
                   controller: _searchController,
                   onChanged: (value) => setState(() => _query = value),
-                  style: const TextStyle(color: AppColors.text),
+                  style: const TextStyle(color: Colors.white),
+                  cursorColor: SplashColors.accent,
                   decoration: InputDecoration(
                     hintText: 'Search stocks or companies',
+                    hintStyle: const TextStyle(color: Colors.white54),
+                    filled: true,
+                    fillColor: SplashColors.glow,
+                    isDense: true,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: BorderSide.none,
+                    ),
                     prefixIcon: const Icon(
                       Icons.search_rounded,
-                      color: AppColors.muted,
+                      color: SplashColors.accent,
                     ),
                     suffixIcon: _query.isEmpty
                         ? null
@@ -219,28 +264,20 @@ class _HomeScreenState extends State<HomeScreen> {
                               _searchController.clear();
                               setState(() => _query = '');
                             },
-                            icon: const Icon(
-                              Icons.close_rounded,
-                              color: AppColors.muted,
-                            ),
+                            color: Colors.white60,
+                            icon: const Icon(Icons.close_rounded),
                           ),
-                    isDense: true,
                   ),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 8),
               ],
             ),
           ),
         ),
-        if (visibleStocks.isEmpty)
+        if (stocks.isEmpty)
           const SliverFillRemaining(
             hasScrollBody: false,
-            child: Center(
-              child: Text(
-                'No stocks found',
-                style: TextStyle(color: AppColors.muted),
-              ),
-            ),
+            child: Center(child: Text('No stocks found', style: _muted)),
           )
         else
           SliverPadding(
@@ -248,10 +285,10 @@ class _HomeScreenState extends State<HomeScreen> {
             sliver: SliverList(
               delegate: SliverChildBuilderDelegate(
                 (context, index) => _StockCard(
-                  stock: visibleStocks[index],
-                  formattedPrice: currency.format(visibleStocks[index].price),
+                  stock: stocks[index],
+                  formattedPrice: currency.format(stocks[index].price),
                 ),
-                childCount: visibleStocks.length,
+                childCount: stocks.length,
               ),
             ),
           ),
@@ -265,65 +302,22 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, color: AppColors.accent, size: 38),
-          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.all(22),
+            decoration: _raised(depth: 8),
+            child: Icon(icon, color: SplashColors.accent, size: 40),
+          ),
+          const SizedBox(height: 24),
           Text(
             label,
             style: const TextStyle(
-              color: AppColors.text,
+              color: Colors.white,
               fontSize: 20,
-              fontWeight: FontWeight.w700,
+              fontWeight: FontWeight.w800,
             ),
           ),
           const SizedBox(height: 6),
-          const Text(
-            'This section is coming soon.',
-            style: TextStyle(color: AppColors.muted),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _MarketStatusPill extends StatelessWidget {
-  const _MarketStatusPill({required this.isOpen, required this.time});
-
-  final bool isOpen;
-  final String time;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = isOpen ? AppColors.accent : AppColors.muted;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        border: Border.all(color: AppColors.border),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 8,
-            height: 8,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 8),
-          Text(
-            isOpen ? 'Market Open' : 'Market Closed',
-            style: TextStyle(color: color, fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(width: 7),
-          Text(
-            '·  $time IST',
-            style: const TextStyle(color: AppColors.muted, fontSize: 12),
-          ),
-          const Spacer(),
-          const Text(
-            'Mon–Fri  9:15–3:30',
-            style: TextStyle(color: AppColors.muted, fontSize: 11),
-          ),
+          const Text('This section is coming soon.', style: _muted),
         ],
       ),
     );
@@ -335,52 +329,56 @@ class _IndexCard extends StatelessWidget {
     required this.title,
     required this.value,
     required this.change,
-    required this.isPositive,
+    required this.angle,
   });
 
   final String title;
   final String value;
   final String change;
-  final bool isPositive;
+  final double angle;
 
   @override
   Widget build(BuildContext context) {
-    final color = isPositive ? AppColors.accent : AppColors.error;
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        border: Border.all(color: AppColors.border),
-        borderRadius: BorderRadius.circular(18),
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: angle * 7, end: angle),
+      duration: const Duration(milliseconds: 900),
+      curve: Curves.easeOutCubic,
+      builder: (context, turn, child) => Transform(
+        alignment: Alignment.center,
+        transform: Matrix4.identity()
+          ..setEntry(3, 2, 0.002)
+          ..rotateY(turn),
+        child: child,
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title,
-            style: const TextStyle(
-              color: AppColors.muted,
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.5,
-            ),
-          ),
-          const SizedBox(height: 12),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(
-              value,
-              style: const TextStyle(
-                color: AppColors.text,
-                fontSize: 17,
-                fontWeight: FontWeight.w800,
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: _raised(
+          border: SplashColors.accent.withValues(alpha: 0.4),
+          depth: 8,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title, style: _muted),
+            const SizedBox(height: 10),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                value,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 19,
+                  fontWeight: FontWeight.w900,
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 8),
-          Text('$change today', style: TextStyle(color: color, fontSize: 12)),
-        ],
+            const SizedBox(height: 8),
+            Text(
+              '$change today',
+              style: const TextStyle(color: SplashColors.up, fontSize: 12),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -394,21 +392,13 @@ class _StockCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = stock.isPositive ? AppColors.accent : AppColors.error;
-    final change = stock.change >= 0
-        ? '+${stock.change.toStringAsFixed(2)}'
-        : stock.change.toStringAsFixed(2);
-    final percent = stock.changePercent >= 0
-        ? '+${stock.changePercent.toStringAsFixed(2)}%'
-        : '${stock.changePercent.toStringAsFixed(2)}%';
+    final color = stock.isPositive ? SplashColors.up : SplashColors.down;
+    final sign = stock.change >= 0 ? '+' : '';
+    final percentSign = stock.changePercent >= 0 ? '+' : '';
     return Container(
-      margin: const EdgeInsets.only(top: 9),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        border: Border.all(color: AppColors.border),
-        borderRadius: BorderRadius.circular(16),
-      ),
+      margin: const EdgeInsets.only(top: 8, bottom: 5),
+      padding: const EdgeInsets.all(14),
+      decoration: _raised(),
       child: Row(
         children: [
           Expanded(
@@ -420,8 +410,8 @@ class _StockCard extends StatelessWidget {
                   stock.symbol,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    color: AppColors.text,
-                    fontSize: 13,
+                    color: Colors.white,
+                    fontSize: 14,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
@@ -429,7 +419,7 @@ class _StockCard extends StatelessWidget {
                 Text(
                   stock.company,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: AppColors.muted, fontSize: 11),
+                  style: _muted,
                 ),
               ],
             ),
@@ -446,14 +436,15 @@ class _StockCard extends StatelessWidget {
                   formattedPrice,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    color: AppColors.text,
-                    fontSize: 12,
+                    color: Colors.white,
+                    fontSize: 13,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '$change  ($percent)',
+                  '$sign${stock.change.toStringAsFixed(2)}  '
+                  '($percentSign${stock.changePercent.toStringAsFixed(2)}%)',
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: color, fontSize: 10),
                 ),

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
+import '../../services/auth_service.dart';
 
 class BrandHeader extends StatelessWidget {
   const BrandHeader({super.key, this.compact = false});
@@ -165,7 +166,9 @@ void showAuthError(BuildContext context, Object error) {
     ..showSnackBar(
       SnackBar(
         content: Text(
-          error is UnsupportedError
+          error is AuthServiceException
+              ? error.message
+              : error is UnsupportedError
               ? 'Authentication is not connected yet. Please try again later.'
               : 'Unable to complete your request. Please try again.',
         ),
