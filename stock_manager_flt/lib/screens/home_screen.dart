@@ -31,12 +31,12 @@ BoxDecoration _raised({Color? border, double depth = 5}) => BoxDecoration(
 const _muted = TextStyle(color: Colors.white60, fontSize: 12);
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({
+  HomeScreen({
     super.key,
-    this.stockRepository = const MockStockRepository(),
+    StockRepository? stockRepository,
     this.watchlistService = const WatchlistService(),
     this.portfolioService = const PortfolioService(),
-  });
+  }) : stockRepository = stockRepository ?? ApiStockRepository();
 
   final StockRepository stockRepository;
   final WatchlistService watchlistService;
@@ -51,6 +51,8 @@ class _HomeScreenState extends State<HomeScreen> {
   int _selectedTab = 0;
   String _query = '';
   late final Timer _marketClock;
+  late final Timer _marketRefresh;
+  bool _isRefreshingMarket = false;
   late final Stream<double> _portfolioBalance;
   late final Stream<List<Holding>> _portfolioHoldings;
   Stream<Set<String>>? _watchlistStream;
@@ -71,16 +73,34 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _portfolioBalance = widget.portfolioService.watchBalance();
     _portfolioHoldings = widget.portfolioService.watchHoldings();
+    unawaited(_refreshMarketData());
     _marketClock = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted) setState(() {});
+    });
+    _marketRefresh = Timer.periodic(const Duration(seconds: 15), (_) {
+      unawaited(_refreshMarketData());
     });
   }
 
   @override
   void dispose() {
     _marketClock.cancel();
+    _marketRefresh.cancel();
     _searchController.dispose();
     super.dispose();
+  }
+
+  Future<void> _refreshMarketData() async {
+    if (_isRefreshingMarket) return;
+    _isRefreshingMarket = true;
+    try {
+      await widget.stockRepository.refresh();
+    } catch (error) {
+      debugPrint('Market data refresh failed: $error');
+    } finally {
+      _isRefreshingMarket = false;
+      if (mounted) setState(() {});
+    }
   }
 
   Future<void> _signOut() async {
@@ -113,6 +133,23 @@ class _HomeScreenState extends State<HomeScreen> {
               stock.company.toLowerCase().contains(query),
         )
         .toList();
+  }
+
+  MarketIndex _indexFor(String symbol) {
+    for (final index in widget.stockRepository.getIndices()) {
+      if (index.symbol.toUpperCase() == symbol) return index;
+    }
+    return symbol == 'NIFTY 50'
+        ? const MarketIndex(
+            symbol: 'NIFTY 50',
+            value: 22493.55,
+            changePercent: 0.68,
+          )
+        : const MarketIndex(
+            symbol: 'SENSEX',
+            value: 74005.94,
+            changePercent: 0.54,
+          );
   }
 
   @override
@@ -165,159 +202,179 @@ class _HomeScreenState extends State<HomeScreen> {
     final stocks = _filteredStocks;
     final open = _isMarketOpen;
     final status = open ? SplashColors.up : Colors.white60;
+    final nifty = _indexFor('NIFTY 50');
+    final sensex = _indexFor('SENSEX');
 
-    return CustomScrollView(
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      slivers: [
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(20, 13, 20, 0),
-          sliver: SliverToBoxAdapter(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Expanded(
-                      child: Text(
-                        'Stock Master',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 25,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                    ),
-                    const Text('🇮🇳 India', style: _muted),
-                    IconButton(
-                      onPressed: () {},
-                      tooltip: 'Notifications',
-                      color: SplashColors.accent,
-                      icon: const Icon(Icons.notifications_none_rounded),
-                    ),
-                    IconButton(
-                      onPressed: _signOut,
-                      tooltip: 'Sign out',
-                      color: Colors.white60,
-                      icon: const Icon(Icons.logout_rounded),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Icon(Icons.circle, size: 9, color: status),
-                    const SizedBox(width: 8),
-                    Text(
-                      open ? 'Market Open' : 'Market Closed',
-                      style: TextStyle(
-                        color: status,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const Spacer(),
-                    Text('$time IST', style: _muted),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                const Text('Mon–Fri, 9:15 AM–3:30 PM IST', style: _muted),
-                const SizedBox(height: 22),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _IndexCard(
-                        title: 'NIFTY 50',
-                        value: currency.format(22493.55),
-                        change: '+0.68%',
-                        angle: 0.16,
-                      ),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: _IndexCard(
-                        title: 'SENSEX',
-                        value: currency.format(74005.94),
-                        change: '+0.54%',
-                        angle: -0.16,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 30),
-                Row(
-                  children: [
-                    const Expanded(
-                      child: Text(
-                        'Market Movers',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 19,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                    Text('${stocks.length} stocks', style: _muted),
-                  ],
-                ),
-                const SizedBox(height: 13),
-                TextField(
-                  controller: _searchController,
-                  onChanged: (value) => setState(() => _query = value),
-                  style: const TextStyle(color: Colors.white),
-                  cursorColor: SplashColors.accent,
-                  decoration: InputDecoration(
-                    hintText: 'Search stocks or companies',
-                    hintStyle: const TextStyle(color: Colors.white54),
-                    filled: true,
-                    fillColor: SplashColors.glow,
-                    isDense: true,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(16),
-                      borderSide: BorderSide.none,
-                    ),
-                    prefixIcon: const Icon(
-                      Icons.search_rounded,
-                      color: SplashColors.accent,
-                    ),
-                    suffixIcon: _query.isEmpty
-                        ? null
-                        : IconButton(
-                            onPressed: () {
-                              _searchController.clear();
-                              setState(() => _query = '');
-                            },
-                            color: Colors.white60,
-                            icon: const Icon(Icons.close_rounded),
-                          ),
-                  ),
-                ),
-                const SizedBox(height: 8),
-              ],
-            ),
-          ),
-        ),
-        if (stocks.isEmpty)
-          const SliverFillRemaining(
-            hasScrollBody: false,
-            child: Center(child: Text('No stocks found', style: _muted)),
-          )
-        else
+    return RefreshIndicator(
+      onRefresh: _refreshMarketData,
+      color: SplashColors.accent,
+      backgroundColor: SplashColors.glow,
+      child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        slivers: [
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 22),
-            sliver: SliverList(
-              delegate: SliverChildBuilderDelegate(
-                (context, index) => _StockCard(
-                  stock: stocks[index],
-                  formattedPrice: currency.format(stocks[index].price),
-                  watchlistService: widget.watchlistService,
-                  portfolioService: widget.portfolioService,
-                ),
-                childCount: stocks.length,
+            padding: const EdgeInsets.fromLTRB(20, 13, 20, 0),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Stock Master',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 25,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                      const Text('🇮🇳 India', style: _muted),
+                      IconButton(
+                        onPressed: () {},
+                        tooltip: 'Notifications',
+                        color: SplashColors.accent,
+                        icon: const Icon(Icons.notifications_none_rounded),
+                      ),
+                      IconButton(
+                        onPressed: _signOut,
+                        tooltip: 'Sign out',
+                        color: Colors.white60,
+                        icon: const Icon(Icons.logout_rounded),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Icon(Icons.circle, size: 9, color: status),
+                      const SizedBox(width: 8),
+                      Text(
+                        open ? 'Market Open' : 'Market Closed',
+                        style: TextStyle(
+                          color: status,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      _FeedStatusPill(isLive: widget.stockRepository.isLive),
+                      const Spacer(),
+                      Text('$time IST', style: _muted),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  const Text('Mon–Fri, 9:15 AM–3:30 PM IST', style: _muted),
+                  const SizedBox(height: 22),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _IndexCard(
+                          title: 'NIFTY 50',
+                          value: currency.format(nifty.value),
+                          change: _formatPercent(nifty.changePercent),
+                          changeColor: nifty.changePercent >= 0
+                              ? SplashColors.up
+                              : SplashColors.down,
+                          angle: 0.16,
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: _IndexCard(
+                          title: 'SENSEX',
+                          value: currency.format(sensex.value),
+                          change: _formatPercent(sensex.changePercent),
+                          changeColor: sensex.changePercent >= 0
+                              ? SplashColors.up
+                              : SplashColors.down,
+                          angle: -0.16,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 30),
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Market Movers',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 19,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      Text('${stocks.length} stocks', style: _muted),
+                    ],
+                  ),
+                  const SizedBox(height: 13),
+                  TextField(
+                    controller: _searchController,
+                    onChanged: (value) => setState(() => _query = value),
+                    style: const TextStyle(color: Colors.white),
+                    cursorColor: SplashColors.accent,
+                    decoration: InputDecoration(
+                      hintText: 'Search stocks or companies',
+                      hintStyle: const TextStyle(color: Colors.white54),
+                      filled: true,
+                      fillColor: SplashColors.glow,
+                      isDense: true,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        borderSide: BorderSide.none,
+                      ),
+                      prefixIcon: const Icon(
+                        Icons.search_rounded,
+                        color: SplashColors.accent,
+                      ),
+                      suffixIcon: _query.isEmpty
+                          ? null
+                          : IconButton(
+                              onPressed: () {
+                                _searchController.clear();
+                                setState(() => _query = '');
+                              },
+                              color: Colors.white60,
+                              icon: const Icon(Icons.close_rounded),
+                            ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
               ),
             ),
           ),
-      ],
+          if (stocks.isEmpty)
+            const SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(child: Text('No stocks found', style: _muted)),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 22),
+              sliver: SliverList(
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) => _StockCard(
+                    stock: stocks[index],
+                    formattedPrice: currency.format(stocks[index].price),
+                    watchlistService: widget.watchlistService,
+                    portfolioService: widget.portfolioService,
+                    stockRepository: widget.stockRepository,
+                  ),
+                  childCount: stocks.length,
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
+
+  String _formatPercent(double value) =>
+      '${value >= 0 ? '+' : ''}${value.toStringAsFixed(2)}%';
 
   Widget _buildWatchlist() {
     return StreamBuilder<Set<String>>(
@@ -399,6 +456,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     formattedPrice: currency.format(stocks[index].price),
                     watchlistService: widget.watchlistService,
                     portfolioService: widget.portfolioService,
+                    stockRepository: widget.stockRepository,
                   ),
                   childCount: stocks.length,
                 ),
@@ -580,6 +638,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         currency: currency,
                         watchlistService: widget.watchlistService,
                         portfolioService: widget.portfolioService,
+                        stockRepository: widget.stockRepository,
                       );
                     }, childCount: holdings.length),
                   ),
@@ -689,11 +748,15 @@ class _HomeScreenState extends State<HomeScreen> {
           detailColor: SplashColors.accent,
         ),
         const SizedBox(height: 12),
-        const _ProfileStatusCard(
+        _ProfileStatusCard(
           icon: Icons.show_chart_rounded,
           title: 'Data Source',
-          detail: 'NSE Mock Feed',
-          detailColor: SplashColors.up,
+          detail: widget.stockRepository.isLive
+              ? 'Angel One Live Feed'
+              : 'NSE Mock Feed',
+          detailColor: widget.stockRepository.isLive
+              ? SplashColors.up
+              : SplashColors.accent,
         ),
         const SizedBox(height: 22),
         SizedBox(
@@ -726,12 +789,14 @@ class _IndexCard extends StatelessWidget {
     required this.title,
     required this.value,
     required this.change,
+    required this.changeColor,
     required this.angle,
   });
 
   final String title;
   final String value;
   final String change;
+  final Color changeColor;
   final double angle;
 
   @override
@@ -772,10 +837,50 @@ class _IndexCard extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               '$change today',
-              style: const TextStyle(color: SplashColors.up, fontSize: 12),
+              style: TextStyle(color: changeColor, fontSize: 12),
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _FeedStatusPill extends StatelessWidget {
+  const _FeedStatusPill({required this.isLive});
+
+  final bool isLive;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = isLive ? SplashColors.up : SplashColors.accent;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      decoration: BoxDecoration(
+        color: SplashColors.glow,
+        border: Border.all(color: color.withValues(alpha: 0.4)),
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: Color.lerp(SplashColors.glow, Colors.black, 0.55)!,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.circle, size: 6, color: color),
+          const SizedBox(width: 5),
+          Text(
+            isLive ? 'Live Feed' : 'Mock Fallback',
+            style: TextStyle(
+              color: color,
+              fontSize: 10,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -787,12 +892,14 @@ class _StockCard extends StatelessWidget {
     required this.formattedPrice,
     required this.watchlistService,
     required this.portfolioService,
+    required this.stockRepository,
   });
 
   final Stock stock;
   final String formattedPrice;
   final WatchlistService watchlistService;
   final PortfolioService portfolioService;
+  final StockRepository stockRepository;
 
   @override
   Widget build(BuildContext context) {
@@ -811,6 +918,7 @@ class _StockCard extends StatelessWidget {
                 stock: stock,
                 watchlistService: watchlistService,
                 portfolioService: portfolioService,
+                stockRepository: stockRepository,
               ),
             ),
           ),
@@ -918,6 +1026,7 @@ class _HoldingCard extends StatelessWidget {
     required this.currency,
     required this.watchlistService,
     required this.portfolioService,
+    required this.stockRepository,
   });
 
   final Holding holding;
@@ -925,6 +1034,7 @@ class _HoldingCard extends StatelessWidget {
   final NumberFormat currency;
   final WatchlistService watchlistService;
   final PortfolioService portfolioService;
+  final StockRepository stockRepository;
 
   @override
   Widget build(BuildContext context) {
@@ -944,6 +1054,7 @@ class _HoldingCard extends StatelessWidget {
                 stock: stock,
                 watchlistService: watchlistService,
                 portfolioService: portfolioService,
+                stockRepository: stockRepository,
               ),
             ),
           ),

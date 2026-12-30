@@ -9,9 +9,7 @@ import 'screens/splash_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform,
-  );
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   runApp(const StockMasterApp());
 }
 
@@ -27,10 +25,9 @@ class StockMasterApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: AppTheme.dark,
       home: StreamBuilder<User?>(
-        stream:
-            authStateChanges ?? FirebaseAuth.instance.authStateChanges(),
+        stream: authStateChanges ?? FirebaseAuth.instance.authStateChanges(),
         builder: (context, snapshot) {
-          if (snapshot.data != null) return const HomeScreen();
+          if (snapshot.data != null) return HomeScreen();
           return const SplashScreen();
         },
       ),

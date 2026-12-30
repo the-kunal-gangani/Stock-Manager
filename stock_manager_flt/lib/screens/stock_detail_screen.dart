@@ -8,19 +8,22 @@ import '../models/holding.dart';
 import '../models/stock.dart';
 import '../services/portfolio_service.dart';
 import '../services/watchlist_service.dart';
+import '../repositories/stock_repository.dart';
 import 'splash_screen.dart';
 
 class StockDetailScreen extends StatefulWidget {
-  const StockDetailScreen({
+  StockDetailScreen({
     required this.stock,
     this.watchlistService = const WatchlistService(),
     this.portfolioService = const PortfolioService(),
+    StockRepository? stockRepository,
     super.key,
-  });
+  }) : stockRepository = stockRepository ?? ApiStockRepository();
 
   final Stock stock;
   final WatchlistService watchlistService;
   final PortfolioService portfolioService;
+  final StockRepository stockRepository;
 
   @override
   State<StockDetailScreen> createState() => _StockDetailScreenState();
@@ -31,6 +34,7 @@ class _StockDetailScreenState extends State<StockDetailScreen> {
 
   String _selectedTimeframe = '1D';
   int? _scrubIndex;
+  List<double>? _liveChartValues;
   late final Stream<Set<String>> _watchSymbols;
 
   @override
@@ -42,7 +46,8 @@ class _StockDetailScreenState extends State<StockDetailScreen> {
   NumberFormat get _currency =>
       NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 2);
 
-  List<double> get _chartValues => _seriesFor(widget.stock, _selectedTimeframe);
+  List<double> get _chartValues =>
+      _liveChartValues ?? _seriesFor(widget.stock, _selectedTimeframe);
 
   Future<void> _toggleBookmark(bool isCurrentlySaved) async {
     try {
@@ -86,6 +91,27 @@ class _StockDetailScreenState extends State<StockDetailScreen> {
     if (values.length < 2 || width <= 0) return;
     final fraction = (position.dx / width).clamp(0.0, 1.0);
     setState(() => _scrubIndex = (fraction * (values.length - 1)).round());
+  }
+
+  Future<void> _selectTimeframe(String timeframe) async {
+    setState(() {
+      _selectedTimeframe = timeframe;
+      _scrubIndex = null;
+      _liveChartValues = null;
+    });
+
+    try {
+      final values = await widget.stockRepository.getCandles(
+        widget.stock.symbol,
+        timeframe,
+      );
+      if (!mounted || _selectedTimeframe != timeframe) return;
+      setState(() {
+        _liveChartValues = values.length >= 2 ? values : null;
+      });
+    } catch (error) {
+      debugPrint('Unable to load ${widget.stock.symbol} candles: $error');
+    }
   }
 
   List<double> _seriesFor(Stock stock, String timeframe) {
@@ -218,12 +244,7 @@ class _StockDetailScreenState extends State<StockDetailScreen> {
                 selectedIndex: _scrubIndex,
                 currency: currency,
                 isPositive: stock.isPositive,
-                onTimeframeSelected: (timeframe) {
-                  setState(() {
-                    _selectedTimeframe = timeframe;
-                    _scrubIndex = null;
-                  });
-                },
+                onTimeframeSelected: _selectTimeframe,
                 onScrub: _selectChartPoint,
               ),
               const SizedBox(height: 20),
@@ -356,7 +377,7 @@ class _PriceHero extends StatelessWidget {
                   ),
                 ),
                 const Text(
-                  'NSE sample data',
+                  'NSE market data',
                   style: TextStyle(color: Colors.white60, fontSize: 11),
                 ),
               ],

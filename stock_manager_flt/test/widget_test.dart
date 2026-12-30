@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:stock_manager_flt/main.dart';
 import 'package:stock_manager_flt/models/holding.dart';
 import 'package:stock_manager_flt/models/stock.dart';
+import 'package:stock_manager_flt/repositories/stock_repository.dart';
 import 'package:stock_manager_flt/screens/home_screen.dart';
 import 'package:stock_manager_flt/services/portfolio_service.dart';
 import 'package:stock_manager_flt/services/watchlist_service.dart';
@@ -71,9 +72,14 @@ void main() {
   });
 
   testWidgets('home screen filters mock stocks by symbol', (tester) async {
-    await tester.pumpWidget(const MaterialApp(home: HomeScreen()));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HomeScreen(stockRepository: const MockStockRepository()),
+      ),
+    );
 
     expect(find.text('NIFTY 50'), findsOneWidget);
+    expect(find.text('Mock Fallback'), findsOneWidget);
     await tester.enterText(find.byType(TextField), 'INFY');
     await tester.pumpAndSettle();
 
@@ -90,6 +96,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: HomeScreen(
+          stockRepository: const MockStockRepository(),
           watchlistService: watchlist,
           portfolioService: portfolio,
         ),
@@ -111,7 +118,7 @@ void main() {
     await tester.tap(find.text('RELIANCE').first);
     await tester.pumpAndSettle();
 
-    expect(find.text('NSE sample data'), findsOneWidget);
+    expect(find.text('NSE market data'), findsOneWidget);
     expect(find.text('52W Range · Mock'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Add to watchlist'));
