@@ -1,9 +1,12 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
+import '../models/holding.dart';
 import '../models/stock.dart';
+import '../services/portfolio_service.dart';
 import '../services/watchlist_service.dart';
 import 'splash_screen.dart';
 
@@ -11,11 +14,13 @@ class StockDetailScreen extends StatefulWidget {
   const StockDetailScreen({
     required this.stock,
     this.watchlistService = const WatchlistService(),
+    this.portfolioService = const PortfolioService(),
     super.key,
   });
 
   final Stock stock;
   final WatchlistService watchlistService;
+  final PortfolioService portfolioService;
 
   @override
   State<StockDetailScreen> createState() => _StockDetailScreenState();
@@ -63,12 +68,17 @@ class _StockDetailScreenState extends State<StockDetailScreen> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  void _showPaperTradingMessage() {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        const SnackBar(content: Text('Paper trading coming soon')),
-      );
+  Future<void> _openTradeSheet({required bool isBuy}) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _TradeOrderSheet(
+        stock: widget.stock,
+        service: widget.portfolioService,
+        isBuy: isBuy,
+      ),
+    );
   }
 
   void _selectChartPoint(Offset position, double width) {
@@ -166,8 +176,7 @@ class _StockDetailScreenState extends State<StockDetailScreen> {
           StreamBuilder<Set<String>>(
             stream: _watchSymbols,
             builder: (context, snapshot) {
-              final isSaved =
-                  snapshot.data?.contains(stock.symbol) ?? false;
+              final isSaved = snapshot.data?.contains(stock.symbol) ?? false;
               return IconButton(
                 onPressed: snapshot.hasError
                     ? null
@@ -255,7 +264,10 @@ class _StockDetailScreenState extends State<StockDetailScreen> {
           ),
         ),
       ),
-      bottomNavigationBar: _TradeBar(onTradePressed: _showPaperTradingMessage),
+      bottomNavigationBar: _TradeBar(
+        onBuy: () => _openTradeSheet(isBuy: true),
+        onSell: () => _openTradeSheet(isBuy: false),
+      ),
     );
   }
 }
@@ -748,9 +760,10 @@ class _RangeValue extends StatelessWidget {
 }
 
 class _TradeBar extends StatelessWidget {
-  const _TradeBar({required this.onTradePressed});
+  const _TradeBar({required this.onBuy, required this.onSell});
 
-  final VoidCallback onTradePressed;
+  final VoidCallback onBuy;
+  final VoidCallback onSell;
 
   @override
   Widget build(BuildContext context) {
@@ -770,7 +783,7 @@ class _TradeBar extends StatelessWidget {
               child: SizedBox(
                 height: 54,
                 child: OutlinedButton(
-                  onPressed: onTradePressed,
+                  onPressed: onSell,
                   style: OutlinedButton.styleFrom(
                     backgroundColor: SplashColors.glow,
                     foregroundColor: SplashColors.down,
@@ -796,7 +809,7 @@ class _TradeBar extends StatelessWidget {
               child: SizedBox(
                 height: 54,
                 child: ElevatedButton(
-                  onPressed: onTradePressed,
+                  onPressed: onBuy,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: SplashColors.up,
                     foregroundColor: SplashColors.base,
@@ -815,6 +828,336 @@ class _TradeBar extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _TradeOrderSheet extends StatefulWidget {
+  const _TradeOrderSheet({
+    required this.stock,
+    required this.service,
+    required this.isBuy,
+  });
+
+  final Stock stock;
+  final PortfolioService service;
+  final bool isBuy;
+
+  @override
+  State<_TradeOrderSheet> createState() => _TradeOrderSheetState();
+}
+
+class _TradeOrderSheetState extends State<_TradeOrderSheet> {
+  final _quantityController = TextEditingController(text: '1');
+  late final Stream<double> _balanceStream;
+  late final Stream<List<Holding>> _holdingsStream;
+  bool _isSubmitting = false;
+
+  int get _quantity => int.tryParse(_quantityController.text) ?? 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _balanceStream = widget.service.watchBalance();
+    _holdingsStream = widget.service.watchHoldings();
+  }
+
+  @override
+  void dispose() {
+    _quantityController.dispose();
+    super.dispose();
+  }
+
+  void _setQuantity(int quantity) {
+    _quantityController.value = TextEditingValue(
+      text: quantity.toString(),
+      selection: TextSelection.collapsed(offset: quantity.toString().length),
+    );
+    setState(() {});
+  }
+
+  Future<void> _submit() async {
+    setState(() => _isSubmitting = true);
+    try {
+      if (widget.isBuy) {
+        await widget.service.buyStock(widget.stock, _quantity);
+      } else {
+        await widget.service.sellStock(widget.stock, _quantity);
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              '${widget.stock.symbol} ${widget.isBuy ? 'buy' : 'sell'} order placed',
+            ),
+          ),
+        );
+      Navigator.of(context).pop();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _isSubmitting = false);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('Order failed: $error')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final currency = NumberFormat.currency(
+      locale: 'en_IN',
+      symbol: '₹',
+      decimalDigits: 2,
+    );
+    final orderTotal = widget.stock.price * _quantity;
+
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.only(
+          left: 16,
+          right: 16,
+          bottom: MediaQuery.viewInsetsOf(context).bottom + 16,
+        ),
+        child: Container(
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: SplashColors.glow,
+            border: Border.all(color: Colors.white12),
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+            boxShadow: [
+              BoxShadow(
+                color: Color.lerp(SplashColors.glow, Colors.black, 0.55)!,
+                offset: const Offset(0, 8),
+                blurRadius: 12,
+              ),
+            ],
+          ),
+          child: StreamBuilder<double>(
+            stream: _balanceStream,
+            builder: (context, balanceSnapshot) => StreamBuilder<List<Holding>>(
+              stream: _holdingsStream,
+              builder: (context, holdingsSnapshot) {
+                if (balanceSnapshot.hasError || holdingsSnapshot.hasError) {
+                  final error = balanceSnapshot.error ?? holdingsSnapshot.error;
+                  return _TradeSheetMessage(
+                    message: 'Unable to load paper trading data: $error',
+                  );
+                }
+                if (!balanceSnapshot.hasData || !holdingsSnapshot.hasData) {
+                  return const SizedBox(
+                    height: 190,
+                    child: Center(
+                      child: CircularProgressIndicator(
+                        color: SplashColors.accent,
+                      ),
+                    ),
+                  );
+                }
+
+                final holding = holdingsSnapshot.data!
+                    .where((item) => item.symbol == widget.stock.symbol)
+                    .firstOrNull;
+                final ownedQuantity = holding?.quantity ?? 0;
+                final canSubmit =
+                    !_isSubmitting &&
+                    _quantity > 0 &&
+                    (widget.isBuy
+                        ? orderTotal <= balanceSnapshot.data!
+                        : _quantity <= ownedQuantity);
+
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 42,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: Colors.white30,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    Text(
+                      '${widget.isBuy ? 'Buy' : 'Sell'} ${widget.stock.symbol}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      widget.stock.company,
+                      style: const TextStyle(color: Colors.white60),
+                    ),
+                    const SizedBox(height: 18),
+                    _TradeSheetValue(
+                      label: 'Current price',
+                      value: currency.format(widget.stock.price),
+                    ),
+                    const SizedBox(height: 10),
+                    _TradeSheetValue(
+                      label: widget.isBuy ? 'Available cash' : 'Owned shares',
+                      value: widget.isBuy
+                          ? currency.format(balanceSnapshot.data!)
+                          : '$ownedQuantity shares',
+                    ),
+                    const SizedBox(height: 18),
+                    const Text(
+                      'Quantity',
+                      style: TextStyle(
+                        color: Colors.white70,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        IconButton.filledTonal(
+                          onPressed: _quantity > 1
+                              ? () => _setQuantity(_quantity - 1)
+                              : null,
+                          icon: const Icon(Icons.remove_rounded),
+                        ),
+                        Expanded(
+                          child: TextField(
+                            controller: _quantityController,
+                            keyboardType: TextInputType.number,
+                            textAlign: TextAlign.center,
+                            inputFormatters: [
+                              FilteringTextInputFormatter.digitsOnly,
+                            ],
+                            onChanged: (_) => setState(() {}),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w800,
+                            ),
+                            decoration: InputDecoration(
+                              filled: true,
+                              fillColor: SplashColors.base,
+                              isDense: true,
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                borderSide: BorderSide.none,
+                              ),
+                            ),
+                          ),
+                        ),
+                        IconButton.filledTonal(
+                          onPressed: !widget.isBuy && _quantity >= ownedQuantity
+                              ? null
+                              : () => _setQuantity(_quantity + 1),
+                          icon: const Icon(Icons.add_rounded),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    _TradeSheetValue(
+                      label: 'Estimated order total',
+                      value: currency.format(orderTotal),
+                      valueColor: SplashColors.accent,
+                    ),
+                    const SizedBox(height: 20),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 52,
+                      child: ElevatedButton(
+                        onPressed: canSubmit ? _submit : null,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: widget.isBuy
+                              ? SplashColors.up
+                              : SplashColors.down,
+                          foregroundColor: SplashColors.base,
+                          disabledBackgroundColor: Colors.white24,
+                          elevation: 7,
+                          shadowColor: Colors.black54,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(15),
+                          ),
+                        ),
+                        child: _isSubmitting
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: SplashColors.base,
+                                ),
+                              )
+                            : Text(
+                                'Confirm ${widget.isBuy ? 'Buy' : 'Sell'}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TradeSheetValue extends StatelessWidget {
+  const _TradeSheetValue({
+    required this.label,
+    required this.value,
+    this.valueColor = Colors.white,
+  });
+
+  final String label;
+  final String value;
+  final Color valueColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            label,
+            style: const TextStyle(color: Colors.white60, fontSize: 12),
+          ),
+        ),
+        Text(
+          value,
+          style: TextStyle(
+            color: valueColor,
+            fontSize: 13,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _TradeSheetMessage extends StatelessWidget {
+  const _TradeSheetMessage({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 36),
+      child: Text(
+        message,
+        textAlign: TextAlign.center,
+        style: const TextStyle(color: SplashColors.down),
       ),
     );
   }

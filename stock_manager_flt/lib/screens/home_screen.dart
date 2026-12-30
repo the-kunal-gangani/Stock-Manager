@@ -1,14 +1,17 @@
 import 'dart:async';
 
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../core/widgets/auth_widgets.dart' show showAuthError;
 import '../core/widgets/market_art.dart' show Sparkline;
+import '../models/holding.dart';
 import '../models/stock.dart';
 import '../repositories/stock_repository.dart';
 import '../services/auth_service.dart';
+import '../services/portfolio_service.dart';
 import '../services/watchlist_service.dart';
 import 'stock_detail_screen.dart';
 import 'splash_screen.dart';
@@ -32,10 +35,12 @@ class HomeScreen extends StatefulWidget {
     super.key,
     this.stockRepository = const MockStockRepository(),
     this.watchlistService = const WatchlistService(),
+    this.portfolioService = const PortfolioService(),
   });
 
   final StockRepository stockRepository;
   final WatchlistService watchlistService;
+  final PortfolioService portfolioService;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -46,6 +51,8 @@ class _HomeScreenState extends State<HomeScreen> {
   int _selectedTab = 0;
   String _query = '';
   late final Timer _marketClock;
+  late final Stream<double> _portfolioBalance;
+  late final Stream<List<Holding>> _portfolioHoldings;
   Stream<Set<String>>? _watchlistStream;
 
   Stream<Set<String>> get _watchSymbols =>
@@ -62,7 +69,9 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    _marketClock = Timer.periodic(const Duration(seconds: 1), (_) {
+    _portfolioBalance = widget.portfolioService.watchBalance();
+    _portfolioHoldings = widget.portfolioService.watchHoldings();
+    _marketClock = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted) setState(() {});
     });
   }
@@ -117,7 +126,9 @@ class _HomeScreenState extends State<HomeScreen> {
               ? _buildMarkets()
               : _selectedTab == 1
               ? _buildWatchlist()
-              : _buildTabPlaceholder(),
+              : _selectedTab == 2
+              ? _buildPortfolio()
+              : _buildProfile(),
         ),
         bottomNavigationBar: BottomNavigationBar(
           type: BottomNavigationBarType.fixed,
@@ -298,6 +309,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   stock: stocks[index],
                   formattedPrice: currency.format(stocks[index].price),
                   watchlistService: widget.watchlistService,
+                  portfolioService: widget.portfolioService,
                 ),
                 childCount: stocks.length,
               ),
@@ -386,6 +398,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     stock: stocks[index],
                     formattedPrice: currency.format(stocks[index].price),
                     watchlistService: widget.watchlistService,
+                    portfolioService: widget.portfolioService,
                   ),
                   childCount: stocks.length,
                 ),
@@ -397,30 +410,313 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildTabPlaceholder() {
-    final (label, icon) = _tabs[_selectedTab];
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(22),
-            decoration: _raised(depth: 8),
-            child: Icon(icon, color: SplashColors.accent, size: 40),
+  Widget _buildPortfolio() {
+    final currency = NumberFormat.currency(
+      locale: 'en_IN',
+      symbol: '₹',
+      decimalDigits: 2,
+    );
+    return StreamBuilder<double>(
+      stream: _portfolioBalance,
+      builder: (context, balanceSnapshot) => StreamBuilder<List<Holding>>(
+        stream: _portfolioHoldings,
+        builder: (context, holdingsSnapshot) {
+          if (balanceSnapshot.hasError || holdingsSnapshot.hasError) {
+            final error = balanceSnapshot.error ?? holdingsSnapshot.error;
+            return _PortfolioMessage(
+              message: 'Unable to load portfolio: $error',
+            );
+          }
+          if (!balanceSnapshot.hasData || !holdingsSnapshot.hasData) {
+            return const Center(
+              child: CircularProgressIndicator(color: SplashColors.accent),
+            );
+          }
+
+          final balance = balanceSnapshot.data!;
+          final holdings = holdingsSnapshot.data!;
+          final prices = {
+            for (final stock in widget.stockRepository.getStocks())
+              stock.symbol: stock,
+          };
+          final invested = holdings.fold<double>(
+            0,
+            (total, holding) => total + holding.quantity * holding.avgPrice,
+          );
+          final marketValue = holdings.fold<double>(0, (total, holding) {
+            final price = prices[holding.symbol]?.price ?? holding.avgPrice;
+            return total + holding.quantity * price;
+          });
+          final profitLoss = marketValue - invested;
+          final profitPercent = invested == 0
+              ? 0.0
+              : profitLoss / invested * 100;
+          final pnlColor = profitLoss >= 0
+              ? SplashColors.up
+              : SplashColors.down;
+
+          return CustomScrollView(
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+                sliver: SliverToBoxAdapter(
+                  child: Text(
+                    'Portfolio',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 21,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ),
+              ),
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                sliver: SliverToBoxAdapter(
+                  child: Container(
+                    padding: const EdgeInsets.all(18),
+                    decoration: _raised(
+                      border: SplashColors.accent.withValues(alpha: 0.35),
+                      depth: 8,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _PortfolioMetric(
+                          label: 'Total Portfolio Value',
+                          value: currency.format(marketValue + balance),
+                          valueSize: 24,
+                          valueColor: SplashColors.accent,
+                        ),
+                        const SizedBox(height: 18),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _PortfolioMetric(
+                                label: 'Invested Amount',
+                                value: currency.format(invested),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: _PortfolioMetric(
+                                label: 'Overall P&L',
+                                value:
+                                    '${profitLoss >= 0 ? '+' : '−'}${currency.format(profitLoss.abs())}\n'
+                                    '(${profitPercent >= 0 ? '+' : ''}${profitPercent.toStringAsFixed(2)}%)',
+                                valueColor: pnlColor,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 15),
+                        _PortfolioMetric(
+                          label: 'Available Cash',
+                          value: currency.format(balance),
+                          valueColor: SplashColors.up,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 26, 20, 12),
+                sliver: SliverToBoxAdapter(
+                  child: Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Holdings',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      Text('${holdings.length} positions', style: _muted),
+                    ],
+                  ),
+                ),
+              ),
+              if (holdings.isEmpty)
+                const SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(28),
+                      child: Text(
+                        'No holdings yet. Buy a stock to start your paper portfolio.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: Colors.white60,
+                          fontSize: 14,
+                          height: 1.5,
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 22),
+                  sliver: SliverList(
+                    delegate: SliverChildBuilderDelegate((context, index) {
+                      final holding = holdings[index];
+                      final stock =
+                          prices[holding.symbol] ??
+                          Stock(
+                            symbol: holding.symbol,
+                            company: holding.company,
+                            price: holding.avgPrice,
+                            change: 0,
+                            changePercent: 0,
+                            sparkline: const [],
+                          );
+                      return _HoldingCard(
+                        holding: holding,
+                        stock: stock,
+                        currency: currency,
+                        watchlistService: widget.watchlistService,
+                        portfolioService: widget.portfolioService,
+                      );
+                    }, childCount: holdings.length),
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildProfile() {
+    final user = FirebaseAuth.instance.currentUser;
+    final email = user?.email ?? '';
+    final displayName = user?.displayName?.trim().isNotEmpty == true
+        ? user!.displayName!.trim()
+        : email.split('@').first;
+    final initials = displayName
+        .split(RegExp(r'\s+'))
+        .where((part) => part.isNotEmpty)
+        .take(2)
+        .map((part) => part[0].toUpperCase())
+        .join();
+    final currency = NumberFormat.currency(
+      locale: 'en_IN',
+      symbol: '₹',
+      decimalDigits: 2,
+    );
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+      children: [
+        const Text(
+          'Profile',
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: 21,
+            fontWeight: FontWeight.w900,
           ),
-          const SizedBox(height: 24),
-          Text(
-            label,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 20,
-              fontWeight: FontWeight.w800,
+        ),
+        const SizedBox(height: 16),
+        Container(
+          padding: const EdgeInsets.all(18),
+          decoration: _raised(
+            border: SplashColors.accent.withValues(alpha: 0.35),
+            depth: 8,
+          ),
+          child: Row(
+            children: [
+              CircleAvatar(
+                radius: 27,
+                backgroundColor: SplashColors.accent,
+                child: Text(
+                  initials.isEmpty ? '?' : initials,
+                  style: const TextStyle(
+                    color: SplashColors.base,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      displayName.isEmpty ? 'Stock Master Trader' : displayName,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      email.isEmpty ? 'No email address' : email,
+                      style: _muted,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        StreamBuilder<double>(
+          stream: _portfolioBalance,
+          builder: (context, snapshot) => _ProfileStatusCard(
+            icon: Icons.account_balance_wallet_outlined,
+            title: 'Paper Trading Balance',
+            detail: snapshot.hasError
+                ? 'Unable to load balance'
+                : snapshot.hasData
+                ? currency.format(snapshot.data!)
+                : 'Loading balance…',
+            detailColor: snapshot.hasError
+                ? SplashColors.down
+                : SplashColors.up,
+          ),
+        ),
+        const SizedBox(height: 12),
+        const _ProfileStatusCard(
+          icon: Icons.schedule_rounded,
+          title: 'Market Hours',
+          detail: 'Mon–Fri, 9:15 AM–3:30 PM IST',
+          detailColor: SplashColors.accent,
+        ),
+        const SizedBox(height: 12),
+        const _ProfileStatusCard(
+          icon: Icons.show_chart_rounded,
+          title: 'Data Source',
+          detail: 'NSE Mock Feed',
+          detailColor: SplashColors.up,
+        ),
+        const SizedBox(height: 22),
+        SizedBox(
+          height: 54,
+          child: ElevatedButton.icon(
+            onPressed: _signOut,
+            icon: const Icon(Icons.logout_rounded),
+            label: const Text(
+              'Sign Out',
+              style: TextStyle(fontWeight: FontWeight.w900),
+            ),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: SplashColors.down,
+              foregroundColor: SplashColors.base,
+              elevation: 7,
+              shadowColor: SplashColors.down.withValues(alpha: 0.3),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
             ),
           ),
-          const SizedBox(height: 6),
-          const Text('This section is coming soon.', style: _muted),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
@@ -490,11 +786,13 @@ class _StockCard extends StatelessWidget {
     required this.stock,
     required this.formattedPrice,
     required this.watchlistService,
+    required this.portfolioService,
   });
 
   final Stock stock;
   final String formattedPrice;
   final WatchlistService watchlistService;
+  final PortfolioService portfolioService;
 
   @override
   Widget build(BuildContext context) {
@@ -512,6 +810,7 @@ class _StockCard extends StatelessWidget {
               builder: (_) => StockDetailScreen(
                 stock: stock,
                 watchlistService: watchlistService,
+                portfolioService: portfolioService,
               ),
             ),
           ),
@@ -572,6 +871,208 @@ class _StockCard extends StatelessWidget {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PortfolioMetric extends StatelessWidget {
+  const _PortfolioMetric({
+    required this.label,
+    required this.value,
+    this.valueColor = Colors.white,
+    this.valueSize = 14,
+  });
+
+  final String label;
+  final String value;
+  final Color valueColor;
+  final double valueSize;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: _muted),
+        const SizedBox(height: 5),
+        Text(
+          value,
+          style: TextStyle(
+            color: valueColor,
+            fontSize: valueSize,
+            fontWeight: FontWeight.w900,
+            height: 1.25,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _HoldingCard extends StatelessWidget {
+  const _HoldingCard({
+    required this.holding,
+    required this.stock,
+    required this.currency,
+    required this.watchlistService,
+    required this.portfolioService,
+  });
+
+  final Holding holding;
+  final Stock stock;
+  final NumberFormat currency;
+  final WatchlistService watchlistService;
+  final PortfolioService portfolioService;
+
+  @override
+  Widget build(BuildContext context) {
+    final currentValue = holding.quantity * stock.price;
+    final invested = holding.quantity * holding.avgPrice;
+    final profitLoss = currentValue - invested;
+    final pnlColor = profitLoss >= 0 ? SplashColors.up : SplashColors.down;
+    return Padding(
+      padding: const EdgeInsets.only(top: 7, bottom: 6),
+      child: Ink(
+        decoration: _raised(),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => StockDetailScreen(
+                stock: stock,
+                watchlistService: watchlistService,
+                portfolioService: portfolioService,
+              ),
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(15),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        holding.symbol,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        '${holding.quantity} × ${currency.format(holding.avgPrice)}',
+                        style: _muted,
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '${profitLoss >= 0 ? '+' : '−'}${currency.format(profitLoss.abs())} P&L',
+                        style: TextStyle(
+                          color: pnlColor,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      currency.format(currentValue),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    const Text('Current value', style: _muted),
+                  ],
+                ),
+                const SizedBox(width: 4),
+                const Icon(Icons.chevron_right_rounded, color: Colors.white54),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ProfileStatusCard extends StatelessWidget {
+  const _ProfileStatusCard({
+    required this.icon,
+    required this.title,
+    required this.detail,
+    required this.detailColor,
+  });
+
+  final IconData icon;
+  final String title;
+  final String detail;
+  final Color detailColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(15),
+      decoration: _raised(),
+      child: Row(
+        children: [
+          Icon(icon, color: SplashColors.accent),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  detail,
+                  style: TextStyle(
+                    color: detailColor,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PortfolioMessage extends StatelessWidget {
+  const _PortfolioMessage({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Text(
+          message,
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: SplashColors.down),
         ),
       ),
     );

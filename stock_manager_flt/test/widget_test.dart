@@ -4,8 +4,10 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stock_manager_flt/main.dart';
+import 'package:stock_manager_flt/models/holding.dart';
 import 'package:stock_manager_flt/models/stock.dart';
 import 'package:stock_manager_flt/screens/home_screen.dart';
+import 'package:stock_manager_flt/services/portfolio_service.dart';
 import 'package:stock_manager_flt/services/watchlist_service.dart';
 
 class _MemoryWatchlistService extends WatchlistService {
@@ -34,6 +36,20 @@ class _MemoryWatchlistService extends WatchlistService {
   }
 
   Future<void> close() => _controller.close();
+}
+
+class _MemoryPortfolioService extends PortfolioService {
+  @override
+  Stream<double> watchBalance() => Stream<double>.value(100000);
+
+  @override
+  Stream<List<Holding>> watchHoldings() => Stream<List<Holding>>.value([]);
+
+  @override
+  Future<void> buyStock(Stock stock, int quantity) async {}
+
+  @override
+  Future<void> sellStock(Stock stock, int quantity) async {}
 }
 
 void main() {
@@ -69,9 +85,15 @@ void main() {
     tester,
   ) async {
     final watchlist = _MemoryWatchlistService();
+    final portfolio = _MemoryPortfolioService();
     addTearDown(watchlist.close);
     await tester.pumpWidget(
-      MaterialApp(home: HomeScreen(watchlistService: watchlist)),
+      MaterialApp(
+        home: HomeScreen(
+          watchlistService: watchlist,
+          portfolioService: portfolio,
+        ),
+      ),
     );
 
     await tester.tap(find.text('Watchlist'));
@@ -97,8 +119,13 @@ void main() {
     expect(find.text('RELIANCE added to watchlist'), findsOneWidget);
 
     await tester.tap(find.text('Buy'));
-    await tester.pump();
-    expect(find.text('Paper trading coming soon'), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.text('Buy RELIANCE'), findsOneWidget);
+    expect(find.text('Estimated order total'), findsOneWidget);
+    expect(find.text('Confirm Buy'), findsOneWidget);
+    await tester.tap(find.text('Confirm Buy'));
+    await tester.pumpAndSettle();
+    expect(find.text('RELIANCE buy order placed'), findsOneWidget);
 
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
