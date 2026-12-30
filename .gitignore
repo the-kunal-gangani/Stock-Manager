@@ -3,3 +3,5 @@ stock_api/.venv/
 .venv/
 .env
 scrip_master_cache.json
+
+.vscode/
